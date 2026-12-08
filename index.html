@@ -407,6 +407,20 @@ var jsxRuntime = require('react/jsx-runtime');
 var react = require('react');
 var dataApp = require('@openai/data-app');
 
+const SPOT_QUOTE_URL = "https://data-api.binance.vision/api/v3/aggTrades?symbol=BTCUSDT&limit=1";
+
+function readSpotTrade(rows, now = Date.now()) {
+  const trade = Array.isArray(rows) ? rows[0] : null;
+  const price = Number(trade?.p);
+  const time = trade?.T;
+  if (!Number.isFinite(price) || price <= 0 || !Number.isSafeInteger(time) ||
+      time <= 0 || time > now + 5000) throw new Error("Binance 报价格式异常");
+  return {
+    price, time: new Date(time).toISOString(), fetched: new Date(now).toISOString(),
+    source: "Binance 现货成交", url: SPOT_QUOTE_URL, stale: now - time > 30000,
+  };
+}
+
 const currency = new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const selloffPercent = value => `${(100 * value).toFixed(2)}%`;
 
@@ -1476,25 +1490,61 @@ async function fetchJson(url, options = {}) {
   return body;
 }
 
-function usePanel() {
-  const [state, setState] = react.useState({ dashboard: null, quote: null, dashboardFailed: false, quoteFailed: false });
+function useSpotQuote() {
+  const [state, setState] = react.useState({ quote: null, quoteFailed: false, quoteSnapshot: null });
   react.useEffect(() => {
-    const controller = new AbortController();
-    const get = async (key, route) => {
+    const lifetime = new AbortController();
+    let request;
+    let timer;
+    let timeout;
+    fetchJson("./btc-snapshot/quote.json", { signal: lifetime.signal })
+      .then(quoteSnapshot => {
+        if (!lifetime.signal.aborted) setState(previous => ({ ...previous, quoteSnapshot }));
+      })
+      .catch(() => {});
+
+    async function update() {
+      request = new AbortController();
+      timeout = setTimeout(() => request.abort(), 4500);
       try {
-        const payload = await fetchJson(route, { signal: controller.signal });
-        if (!controller.signal.aborted) setState(old => ({ ...old, [key]: payload, [key + "Failed"]: false }));
-      } catch (error) {
-        if (!controller.signal.aborted) setState(old => ({ ...old, [key + "Failed"]: true }));
+        const quote = readSpotTrade(await fetchJson(SPOT_QUOTE_URL, { signal: request.signal }));
+        if (!lifetime.signal.aborted) setState(previous => {
+          if (previous.quote && quote.time < previous.quote.time) return { ...previous, quoteFailed: true };
+          return { ...previous, quote, quoteFailed: false };
+        });
+      } catch {
+        if (!lifetime.signal.aborted) setState(previous => ({ ...previous, quoteFailed: true }));
+      } finally {
+        clearTimeout(timeout);
       }
+    }
+    update();
+    timer = setInterval(update, 5000);
+    return () => {
+      lifetime.abort();
+      request?.abort();
+      clearTimeout(timeout);
+      clearInterval(timer);
     };
-    const quote = () => get("quote", "./btc-snapshot/quote.json");
-    const board = () => get("dashboard", "./btc-snapshot/dashboard.json");
-    quote();
-    board();
-    return () => controller.abort();
   }, []);
   return state;
+}
+
+function usePanel() {
+  const [state, setState] = react.useState({ dashboard: null, dashboardFailed: false });
+  const live = useSpotQuote();
+  react.useEffect(() => {
+    const controller = new AbortController();
+    fetchJson("./btc-snapshot/dashboard.json", { signal: controller.signal })
+      .then(dashboard => {
+        if (!controller.signal.aborted) setState({ dashboard, dashboardFailed: false });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setState({ dashboard: null, dashboardFailed: true });
+      });
+    return () => controller.abort();
+  }, []);
+  return { ...state, ...live };
 }
 
 function Card({ id, query, title, rows, children, className = "" }) {
@@ -1527,37 +1577,41 @@ function Trigger({ label, price, action, current, direction }) {
     jsxRuntime.jsx('div', { className: "btc-trigger-label", children: label})
     , jsxRuntime.jsx('strong', { children: money(price)})
     , jsxRuntime.jsx('div', { className: "btc-trigger-action", children: action})
-    , gap != null && jsxRuntime.jsxs('small', { children: ["较快照成交 " , percent(gap, true)]})
+    , gap != null && jsxRuntime.jsxs('small', { children: ["较最新成交 " , percent(gap, true)]})
   ]});
 }
 
 const stageKeys = ["candidate", "building", "confirmed"];
 const stages = ["低估观察", "筑底验证", "反转确认"];
 
-function Overview({ board, quote, quoteFailed }) {
+function Overview({ board, quote, quoteFailed, quoteSnapshot }) {
   const step = stageKeys.indexOf(board.state);
   const structure = board.structure;
-  const displayQuote = quote || {};
-  const quoteLabel = quoteFailed ? "报价快照不可用" : "发布时行情 · Binance 现货";
+  const displayQuote = quote || quoteSnapshot;
+  const live = quote && !quoteFailed && !quote.stale && Date.now() - Date.parse(quote.time) <= 30000;
+  const quoteLabel = live ? "实时 · Binance 现货"
+    : quote ? "报价延迟 · 上次成交"
+    : quoteSnapshot ? (quoteFailed ? "实时行情暂不可用 · 发布时报价" : "连接实时行情 · 发布时报价")
+    : quoteFailed ? "实时行情暂不可用" : "连接实时行情…";
   const evidence = [{
     state: board.state, status: board.title, note: board.summary, observed: board.computed,
     support: structure?.floor ?? null, reclaim: structure?.ceiling ?? null,
   }];
   return jsxRuntime.jsxs('div', { className: "btc-overview", children: [
     jsxRuntime.jsxs(Card, { id: "spot-price", query: "quote", title: "币安现货 · BTC/USDT"  ,
-      rows: quote?.price != null ? [quote] : [], className: "btc-market-card", children: [
+      rows: displayQuote?.price != null ? [{ ...displayQuote, status: quoteLabel }] : [], className: "btc-market-card", children: [
       jsxRuntime.jsx('div', { className: "btc-market-art", 'aria-hidden': "true",} )
       , jsxRuntime.jsxs('div', { className: "btc-price-line", children: [
-        jsxRuntime.jsxs('div', { className: "btc-price", children: [money(quote?.price), jsxRuntime.jsx('span', { children: "USDT"})]})
-        , jsxRuntime.jsxs('span', { className: `btc-live ${quoteLabel.startsWith("实时") ? "live" : ""}`, children: [jsxRuntime.jsx('i', {} ), quoteLabel]})
+        jsxRuntime.jsxs('div', { className: "btc-price", children: [money(displayQuote?.price), jsxRuntime.jsx('span', { children: "USDT"})]})
+        , jsxRuntime.jsxs('span', { className: `btc-live ${live ? "live" : ""}`, children: [jsxRuntime.jsx('i', {} ), quoteLabel]})
       ]})
       , jsxRuntime.jsxs('dl', { className: "btc-market-times", children: [
-        jsxRuntime.jsxs('div', { children: [jsxRuntime.jsx('dt', { children: "来源成交"}), jsxRuntime.jsx('dd', { children: quote?.time ? quoteTime.format(new Date(quote.time)) : "—"})]})
+        jsxRuntime.jsxs('div', { children: [jsxRuntime.jsx('dt', { children: "来源成交"}), jsxRuntime.jsx('dd', { children: displayQuote?.time ? jsxRuntime.jsx('time', { dateTime: displayQuote.time, children: quoteTime.format(new Date(displayQuote.time))}) : "—"})]})
         , jsxRuntime.jsxs('div', { children: [jsxRuntime.jsx('dt', { children: "快照后首个三日收盘"}), jsxRuntime.jsx('dd', { children: structure?.next_close ? zhTime.format(new Date(structure.next_close)) : "—"})]})
       ]})
       , jsxRuntime.jsxs('div', { className: "btc-market-foot", children: [
         jsxRuntime.jsx('span', { children: "Binance · 北京时间"  })
-        , quote?.url && jsxRuntime.jsx('a', { href: quote.url, target: "_blank", rel: "noreferrer", children: "报价详情 ↗" })
+        , displayQuote?.url && jsxRuntime.jsx('a', { href: displayQuote.url, target: "_blank", rel: "noreferrer", children: "报价详情 ↗" })
       ]})
     ]})
     , jsxRuntime.jsx(Card, { id: "readout", query: "structure", title: "快照阶段", rows: evidence, className: "btc-status-card", children: 
@@ -1574,10 +1628,10 @@ function Overview({ board, quote, quoteFailed }) {
     , jsxRuntime.jsx(Card, { id: "price-thresholds", query: "structure", title: "三日线关键价位", rows: evidence, className: "btc-level-card", children: 
       jsxRuntime.jsxs('div', { className: "btc-triggers", children: [
         jsxRuntime.jsx(Trigger, { label: structure?.provisional ? "暂定观察低点" : "结构失效位", price: structure?.floor,
-          current: quote?.stale || quoteFailed ? null : quote?.price, direction: "down",
+          current: live ? quote.price : null, direction: "down",
           action: "三日收破，重新观察低点",} )
         , jsxRuntime.jsx(Trigger, { label: structure?.provisional ? "暂定反弹收复位" : "反弹收复位", price: structure?.ceiling,
-          current: quote?.stale || quoteFailed ? null : quote?.price, direction: "up",
+          current: live ? quote.price : null, direction: "up",
           action: structure?.breakout && structure.close > structure.ceiling ? "已收复，跟踪回踩" : "三日收复，转为观察回踩",} )
       ]})
     })
@@ -1663,7 +1717,7 @@ const initial = { state: "unavailable", title: "正在连接市场数据", summa
   chart: [], sources: {}, structure: null };
 
 function DashboardContent() {
-  const { dashboard, quote, dashboardFailed, quoteFailed } = usePanel();
+  const { dashboard, quote, dashboardFailed, quoteFailed, quoteSnapshot } = usePanel();
   const [windowDays, setWindowDays] = react.useState(90);
   const detailsRef = react.useRef(null);
   const board = dashboard || initial;
@@ -1680,12 +1734,12 @@ function DashboardContent() {
       'aria-pressed': windowDays === days, onClick: () => setWindowDays(days), children: [days, "日"]}, days))
   });
   return jsxRuntime.jsxs('article', { className: "btc-board", children: [
-    dashboardFailed && jsxRuntime.jsxs('div', { role: "status", className: "btc-link-error", children: ["本机数据服务暂不可用"
+    dashboardFailed && jsxRuntime.jsxs('div', { role: "status", className: "btc-link-error", children: ["发布数据暂不可用"
       , dashboard ? "，保留最后一组证据。" : "。"
     ]})
-    , jsxRuntime.jsxs('p', { className: "btc-cadence", children: ["公开只读快照 · 数据截点 "   , jsxRuntime.jsx('strong', { children: when(board.computed)}), " · 阶段按完整 K 线判断"
+    , jsxRuntime.jsxs('p', { className: "btc-cadence", children: ["现货报价每 " , jsxRuntime.jsx('strong', { children: "5 秒" }), "查询 · 筑底与历史数据快照 "   , jsxRuntime.jsx('strong', { children: when(board.computed)})
       , " · ", jsxRuntime.jsx('a', { className: "btc-shock-link", href: "#btc-shock-comparison", children: "同类冲击与周期对照"})]})
-    , jsxRuntime.jsx(Overview, { board: board, quote: quote, quoteFailed: quoteFailed,} )
+    , jsxRuntime.jsx(Overview, { board: board, quote: quote, quoteFailed: quoteFailed, quoteSnapshot: quoteSnapshot,} )
     , jsxRuntime.jsx(CycleMap, {} )
     , jsxRuntime.jsxs('div', { className: "btc-review", children: [
       jsxRuntime.jsx('div', { className: "btc-chart", children: 
