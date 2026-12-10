@@ -1,7 +1,7 @@
 # BTC 大周期底部看板
 
-[打开 GitHub Pages 看板](https://unokiiii.github.io/btc-cycle-watch/)
+[打开公开看板](https://btc-cycle-watch.vercel.app/)
 
-查看历轮日收、事件原文、区块节点和第 5 轮筑底观察。图内支持滚轮缩放、拖动与逐条查看事件。
+首页和周期地图支持 4 小时、1 天、3 天、1 周 K 线，可滚轮缩放、拖动、点按查看开高低收，以及打开图底部的事件。2017-08-18 前的数据来自 Bitstamp BTC/USD，其后来自 Binance BTC/USDT。
 
-公开版的 BTC/USDT 现货报价每 5 秒查询 Binance。筑底指标及历史内容以 **2026-12-08 14:28 北京时间** 的只读快照为准。来源及对应时间列在页面内。
+BTC/USDT 现货报价每 5 秒查询 Binance，当前 K 线每 15 秒查询。筑底指标及事件资料以页面所列只读快照时间为准，K 线和实时成交独立更新。
