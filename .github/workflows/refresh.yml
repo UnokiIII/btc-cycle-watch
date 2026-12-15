@@ -1,0 +1,32 @@
+name: BTC public data
+on:
+  schedule:
+    - cron: '11 * * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['btc-snapshot/verified-strategy.json', 'refresh/**', '.github/workflows/refresh.yml']
+permissions:
+  contents: write
+concurrency:
+  group: btc-refresh
+  cancel-in-progress: false
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - run: python3 -B refresh/refresh.py
+      - name: Validate and publish only the board data
+        run: |
+          set -eu
+          python3 -B refresh/check.py
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- btc-snapshot/{candles,cycles,cycle-5,market-round-5,dashboard,round-flow}.json
+          git diff --cached --quiet && exit 0
+          git commit -m "Refresh BTC public observations $(date -u +%FT%RZ)"
+          git push origin HEAD:main
