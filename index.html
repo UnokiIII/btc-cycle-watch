@@ -834,7 +834,7 @@ function Close({ bar }) {
   return bar ? jsxRuntime.jsxs(jsxRuntime.Fragment, { children: [jsxRuntime.jsx('time', { dateTime: bar.at, children: utc(bar.at)}), " · "  , pretty(bar.close, 2), " USDT" ]}) : "待完整收盘";
 }
 
-const strategyStatus = { new: "已核验新披露", none: "本周无新披露", unavailable: "本周未完成核验" };
+const strategyStatus = { new: "已核验新披露", none: "上次核验无新增", unavailable: "核验未完成" };
 
 function FollowupSummary({ data }) {
   if (!data) return jsxRuntime.jsx('p', { className: "btc-copy", children: "等待本轮承接与 Strategy 监测数据。"  });
@@ -842,7 +842,7 @@ function FollowupSummary({ data }) {
   const watch = prices.levels.find(level => level.key === "test");
   return jsxRuntime.jsxs('div', { className: "btc-radar-status", children: [
     jsxRuntime.jsxs('p', { children: [jsxRuntime.jsx('strong', { children: prices.stage}), watch && jsxRuntime.jsxs(jsxRuntime.Fragment, { children: [" · 回落观察位 "   , pretty(watch.price, 2)]})]})
-    , jsxRuntime.jsxs('p', { children: ["Strategy · "  , strategyStatus[strategy.check?.status] ?? "待首次检查"
+    , jsxRuntime.jsxs('p', { children: ["Strategy · "  , strategy.pending?.length ? "新文件待核验" : strategyStatus[strategy.check?.status] ?? "待首次检查"
       , strategy.holdings && jsxRuntime.jsxs(jsxRuntime.Fragment, { children: [" · "  , pretty(strategy.holdings.holdings), " BTC" ]})]})
   ]});
 }
@@ -853,6 +853,9 @@ function StrategyWatch({ strategy }) {
     jsxRuntime.jsx('h4', { children: "Strategy（MSTR）每周监测"})
     , jsxRuntime.jsxs('p', { children: ["北京时间每周二 13:00 检查。"  , check?.at ? jsxRuntime.jsxs(jsxRuntime.Fragment, { children: ["最近检查 " , jsxRuntime.jsx('time', { dateTime: check.at, children: beijing(check.at)}), " · "  ]}) : null
       , jsxRuntime.jsx('strong', { children: strategyStatus[check?.status] ?? "待首次检查"}), check?.issue && jsxRuntime.jsxs(jsxRuntime.Fragment, { children: [" · "  , check.issue]})]})
+    , strategy.scanned && jsxRuntime.jsxs('p', { children: ["SEC 索引每小时扫描 · 最近成功 "    , beijing(strategy.scanned), " 北京时间"
+      , strategy.index_failed && " · 本次连接失败，沿用上次结果"]})
+    , strategy.pending?.map(row=>jsxRuntime.jsxs('p', { children: [jsxRuntime.jsxs(Source$1, { href: row.url, children: [utc(row.accepted), " · "  , row.form]}), " · 待核验，尚未计入持仓"  ]}, row.accession))
     , holdings && jsxRuntime.jsxs('p', { children: ["最近披露持仓 " , jsxRuntime.jsxs('strong', { children: [pretty(holdings.holdings), " BTC" ]}), " · "  , jsxRuntime.jsx(Source$1, { href: holdings.url, children: utc(holdings.accepted)})]})
     , jsxRuntime.jsxs('details', { className: "btc-cycle-list", children: [
       jsxRuntime.jsxs('summary', { children: ["已核验披露（", filings.length, "）"]})
@@ -885,7 +888,7 @@ function CycleFollowup({ data }) {
         , jsxRuntime.jsxs('p', { className: "btc-cycle-sources", children: [jsxRuntime.jsx(Source$1, { href: NSA, children: "三机构声明"}), jsxRuntime.jsx(Source$1, { href: OPTECH, children: "Bitcoin Optech" }), jsxRuntime.jsx(Source$1, { href: BINANCE, children: "Binance 日线" })]})
       ]})
       , jsxRuntime.jsxs('article', { children: [
-        jsxRuntime.jsx('h4', { children: "资金承接"})
+        jsxRuntime.jsx('h4', { children: "资金承接 · 事件发生时"  })
         , jsxRuntime.jsx('p', { children: "Strategy 12 月 7 日披露上一周买入 500 BTC。现货 ETF 12 月 3–4 日合计净流出 12.513 亿美元。12 月 8 日核对时， 12 月 7 日汇总净流入 2.14 亿美元，部分基金缺数。后续观察完整数据及流入能否持续。"
                })
         , jsxRuntime.jsx('p', { children: "TMTG 披露 4.5 亿美元 BTC 抵押融资。后续观察实际售币、追加抵押或处置抵押品的公告。"     })
@@ -905,6 +908,11 @@ function CycleFollowup({ data }) {
       ]})})
     ]})
     , jsxRuntime.jsx(StrategyWatch, { strategy: strategy,} )
+    , strategy.related_scan && jsxRuntime.jsxs('details', { className: "btc-cycle-list", children: [
+      jsxRuntime.jsxs('summary', { children: ["TMTG 近期 SEC 文件 · 最近扫描 "      , beijing(strategy.related_scan), " 北京时间" ]})
+      , jsxRuntime.jsx('p', { children: "仅列文件索引。融资、抵押和实际买卖需分别核实。"})
+      , strategy.related.map(row=>jsxRuntime.jsx('p', { children: jsxRuntime.jsxs(Source$1, { href: row.url, children: [utc(row.accepted), " · "  , row.form]})}, row.accession))
+    ]})
   ]});
 }
 
@@ -1016,6 +1024,7 @@ function RoundFlowPanel({ flow, structure }) {
   return jsxRuntime.jsxs('section', { className: "btc-round-flow", 'data-reviewed-rows': true, 'aria-label': "本轮资金与宏观", children: [
     jsxRuntime.jsx('h3', { children: "本轮资金与宏观"})
     , jsxRuntime.jsxs('p', { className: "btc-cycle-note", children: ["核验快照 " , time$1(flow.as_of), " UTC · 行情统计截至 "    , time$1(flow.latest_complete_hour), " UTC"
+      , Date.now()-Date.parse(flow.latest_complete_hour)>7200000 && jsxRuntime.jsx('strong', { children: " · 资金数据延迟"  })
       , Object.keys(flow.problems ?? {}).length>0 && jsxRuntime.jsxs('strong', { children: [" · 部分来源刷新失败（"  , Object.keys(flow.problems).join("、"), "），缺测不按零计"]})]})
     , readout(flow.rows)
     , jsxRuntime.jsx('div', { className: "btc-window btc-flow-selector" , role: "group", 'aria-label': "资金明细周期", children: 
@@ -1025,7 +1034,7 @@ function RoundFlowPanel({ flow, structure }) {
     , period==="hourly" && flow.hourly?.length
       ? jsxRuntime.jsx(HourlyFlow, { hourly: flow.hourly, rows: flow.rows,})
       : jsxRuntime.jsx(FlowTable, { rows: period==="daily" && flow.daily?.length ? flow.daily : flow.rows,})
-    , jsxRuntime.jsx('p', { className: "btc-cycle-note", children: "窗口以行情分段，FOMC 分界为 12/09 19:00 UTC。 CVD 为币安 BTC/USDT 现货每小时（2 × 主动买入成交额 − 总成交额）的区间之和。 OI 各列采用本交易所合约数量，起止样本可悬停查看。OI 变化用起止读数计算，缺测保留。当前快照在本地服务有访问时检查更新。"
+    , jsxRuntime.jsx('p', { className: "btc-cycle-note", children: "窗口以行情分段，FOMC 分界为 12/09 19:00 UTC。 CVD 为币安 BTC/USDT 现货每小时（2 × 主动买入成交额 − 总成交额）的区间之和。 OI 各列采用本交易所合约数量，起止样本可悬停查看。OI 变化用起止读数计算，缺测保留。后台按小时核对，日内窗口仅统计已结束的小时。"
 
         })
     , jsxRuntime.jsx('div', { className: "btc-shock-sources", children: [
@@ -1036,7 +1045,7 @@ function RoundFlowPanel({ flow, structure }) {
     ].map(([label,url])=>jsxRuntime.jsxs('a', { href: url, target: "_blank", rel: "noreferrer", children: [label, " ↗" ]}, label))})
     , jsxRuntime.jsxs('div', { className: "btc-flow-context", children: [
       jsxRuntime.jsxs('section', { children: [jsxRuntime.jsx('h4', { children: "宏观环境"}), jsxRuntime.jsx('ul', { children: 
-        flow.macro.map(event=>jsxRuntime.jsxs('li', { children: [jsxRuntime.jsxs('b', { children: [event.label, event.scheduled && Date.parse(event.at)<=Date.now() && " · 已到期，结果待核验"]}), " " , jsxRuntime.jsx('span', { children: event.text}), " "
+        flow.macro.map(event=>jsxRuntime.jsxs('li', { children: [jsxRuntime.jsxs('b', { children: [event.label, event.scheduled && Date.parse(event.at)<=Date.now() && " · 已到期，结果待核验"]}), " " , jsxRuntime.jsx('span', { children: event.text}), event.period && jsxRuntime.jsxs('small', { children: [" · 抓取 "   , time$1(event.at), " UTC" ]}), " "
           , jsxRuntime.jsx('a', { href: event.url, target: "_blank", rel: "noreferrer", children: "来源 ↗" })
           , event.detail && jsxRuntime.jsxs(jsxRuntime.Fragment, { children: [" · "  , jsxRuntime.jsx('a', { href: event.detail, target: "_blank", rel: "noreferrer", children: "明细 ↗" })]})
           , event.third && jsxRuntime.jsxs(jsxRuntime.Fragment, { children: [" · "  , jsxRuntime.jsx('a', { href: event.third, target: "_blank", rel: "noreferrer", children: "逆回购 ↗" })]})
@@ -3199,10 +3208,13 @@ function DashboardContent() {
   const thresholds = currentPriceBands(board);
   return jsxRuntime.jsxs('article', { className: "btc-board", ref: root, children: [
     jsxRuntime.jsx(MarketRibbon, { board: board, quote: quote, quoteFailed: quoteFailed, cycle: cycle, active: tab, onSelect: show,} )
-    , board.computed && jsxRuntime.jsxs('div', { className: "btc-cycle-note", role: "status", children: ["阶段与指标快照 · "
+    , board.computed && jsxRuntime.jsxs('div', { className: "btc-cycle-note", role: "status", children: ["阶段计算 · "
         , when(board.computed), " · 日线收盘边界 "   , when(board.sources?.daily?.observed)
       , outdated && jsxRuntime.jsx('strong', { children: " · 未覆盖最新收盘，阶段和价位仅供回看"  })
       , " · ", "实时报价与 K 线单独更新"
+      , flow?.sync && jsxRuntime.jsxs(jsxRuntime.Fragment, { children: [" · 后台核查 "   , when(flow.sync.at)
+        , flow.sync.warnings?.length>0 && jsxRuntime.jsxs('strong', { children: [" · 部分数据待更新（"  , flow.sync.warnings.join("、"), "）"]})
+        , Date.now()-Date.parse(flow.sync.at)>7200000 && jsxRuntime.jsx('strong', { children: " · 后台更新延迟"  })]})
     ]})
     , dashboardFailed && jsxRuntime.jsxs('div', { role: "status", className: "btc-link-error", children: [
       published ? "发布快照暂不可用" : "本机数据服务暂不可用", dashboard ? "，保留最后一组证据。" : "。"

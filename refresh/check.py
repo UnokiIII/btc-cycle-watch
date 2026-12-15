@@ -17,3 +17,7 @@ for group in ['hourly','daily','rows']:
             assert oi['change'] is None or (oi['start_at']<=r['start'] and oi['end_at']<=r['end'])
 assert read('cycles')['followup']==read('market-round-5')['followup']
 print('Validated stage, candle, closed hour, OI boundaries and public disclosures')
+
+for row in flow['macro']:
+    if row['label']=='净流动性 13W' and row.get('period'):
+        assert float(row['text'].split(' · ')[1].split()[0].replace(',',''))>10000

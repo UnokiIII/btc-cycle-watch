@@ -2,7 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, date, timezone, timedelta
 from pathlib import Path
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 import csv, json, math, time
 import flow, prices, sec
 
@@ -81,10 +81,29 @@ def fred(key,now):
     return {d:v for d,v in values.items() if d<now.date() and math.isfinite(v)}
 
 
+def fed_statement(now):
+    from email.utils import parsedate_to_datetime
+    import xml.etree.ElementTree as ET
+    with urlopen(Request('https://www.federalreserve.gov/feeds/press_monetary.xml',headers={'User-Agent':'BTC Cycle public dashboard UnokiIII@users.noreply.github.com'}),timeout=12) as stream:
+        for item in ET.fromstring(stream.read()).iter('item'):
+            link=item.findtext('link','')
+            if 'issues FOMC statement' not in item.findtext('title','') or not link.startswith('https://www.federalreserve.gov/'):
+                continue
+            at=parsedate_to_datetime(item.findtext('pubDate'))
+            if at<=now:
+                return dict(label='FOMC 决议',at=at.isoformat(),text=str(at.date())+' · 美联储已发布政策声明，目标上限另见利率观测。',url=link)
+    raise ValueError('missing FOMC statement')
+
+
 def macro(now,old):
     ids='CPIAUCSL CPILFESL PAYEMS PCEPI DGS2 DGS10 DFEDTARU WALCL WTREGEN RRPONTSYD'.split()
     series=parallel({k:lambda k=k:fred(k,now) for k in ids})
     out={r['label']:r for r in old}
+    stmt=attempt('FOMC',lambda:fed_statement(now))
+    if stmt and stmt['at'][:10]>out.get('FOMC 决议',{}).get('at','')[:10]:
+        out['FOMC 决议']=stmt
+    if series['DGS2'] and series['DGS10']:
+        out.pop('美债收益率',None)
     def put(label,day,text,*keys):
         if label in out and out[label].get('period','')>str(day):
             return
@@ -112,7 +131,7 @@ def macro(now,old):
             if d>now.date()-7*DAY: continue
             v,u=net(d),net(d-91*DAY)
             if v and u:
-                put('净流动性 13W',d,f'{v/10000:,.1f} 亿美元 · 13 周 {v/u-1:+.2%}（滞后 7 天，FRED 当前版本，仅供观察）',*keys)
+                put('净流动性 13W',d,f'{v/100:,.1f} 亿美元 · 13 周 {v/u-1:+.2%}（滞后 7 天，FRED 当前版本，仅供观察）',*keys)
                 break
     return sorted(out.values(),key=lambda r:r.get('period',r['at'][:10]),reverse=True)
 
@@ -146,6 +165,8 @@ def flows(now,old):
         return sorted(prior.values(),key=lambda r:r['start'])
     daily=rebuild('daily',windows)
     if daily[-1]['end']!=flow.instant(end): raise ValueError('incomplete current day')
+    for key in ('gate','kraken'):
+        if daily[-1][key]['change'] is None: warnings.add(key+'-lag')
     old['daily']=daily
     old['rows']=rebuild('rows',[('后续观察 · '+d,a,b) for d,a,b in windows])
     old['hourly']=rebuild('hourly',[(flow.instant(t)[:16],t,t+hour) for t in range(start,end,hour)])[-2160:]
@@ -164,6 +185,10 @@ def institutions(now):
         strategy['pending']=[f for key,f in filings.items() if key not in known]
         strategy['scanned']=now.isoformat()
     strategy['index_failed']=not bool(filings)
+    tmtg=attempt('TMTG',lambda:sec.filings(now,'1849635'))
+    if tmtg is not None:
+        strategy['related']=sorted(tmtg.values(),key=lambda f:f['accepted'],reverse=True)[:5]
+        strategy['related_scan']=now.isoformat()
     return strategy
 
 
