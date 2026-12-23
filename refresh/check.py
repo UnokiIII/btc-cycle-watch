@@ -21,3 +21,12 @@ print('Validated stage, candle, closed hour, OI boundaries and public disclosure
 for row in flow['macro']:
     if row['label']=='净流动性 13W' and row.get('period'):
         assert float(row['text'].split(' · ')[1].split()[0].replace(',',''))>10000
+
+if __import__('pathlib').Path('btc-snapshot/news.json').exists():
+    archive=read('news')
+    assert len({r['id'] for r in archive})==len(archive)
+    for name in ('cycles','cycle-5','market-round-5'):
+        urls={e.get('url') for e in read(name)['events']}
+        for row in archive:
+            assert row['url'].startswith('https://') and row['url'] in urls
+            assert datetime.fromisoformat(row['at'])<=now
