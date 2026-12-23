@@ -208,7 +208,12 @@ def main():
             doc['events'].append(dict(id='strategy-'+f['accession'],at=f['accepted'],kind='industry',
                 title='Strategy 披露 · '+(note or '融资'),note=f['funding'],url=f['url'],rounds=[5],week=None,outcomes={},close=None,unit='USDT'))
         write(name,doc)
+    if __package__:
+        from . import pressure
+    else:
+        import pressure
     info=read('round-flow')
+    attempt('gate-pressure',lambda:pressure.update(now,info))
     info['macro']=attempt('macro',lambda:macro(now,info['macro']),info['macro'])
     attempt('funding',lambda:flows(now,info))
     info['sync']=dict(at=now.isoformat(),warnings=sorted(warnings))
